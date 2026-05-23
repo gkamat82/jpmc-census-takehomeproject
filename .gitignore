@@ -1,0 +1,8 @@
+processed_data/
+census-bureau.data
+census-bureau.columns
+__pycache__/
+.ipynb_checkpoints/
+*.joblib
+*.pyc
+jpmc-project-env/
