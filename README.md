@@ -8,8 +8,8 @@
 
 This project builds a dual-engine machine learning framework on the 1994–1995 U.S. Census Bureau Current Population Survey data:
 
-1. **Classification** — A supervised model that identifies individuals earning above or below $50,000 to allocate marketing capital efficiently
-2. **Segmentation** — An unsupervised model that clusters the consumer database into distinct personas to guide creative marketing strategy
+1. **Classification**: A supervised model that identifies individuals earning above or below $50,000 to allocate marketing capital efficiently
+2. **Segmentation**: An unsupervised model that clusters the consumer database into distinct personas to guide creative marketing strategy
 
 ---
 
@@ -29,6 +29,12 @@ This project builds a dual-engine machine learning framework on the 1994–1995 
 ├── census-bureau.columns      # Column header definitions (required)
 └── README.md
 ```
+
+### Note
+
+The raw data files (`census-bureau.data` and `census-bureau.columns`) are not included in this repository due to file size.
+They can be obtained from the UCI Machine Learning Repository:
+https://archive.ics.uci.edu/dataset/117/census+income+kdd
 
 ---
 
@@ -76,7 +82,7 @@ jupyter notebook
 ```
 
 > **Note:** Always activate `jpmc-project-env` before running any notebook.
-> To deactivate the environment when done: run `conda deactivate` or `deactivate`.
+> To deactivate when done: run `conda deactivate` or `deactivate`.
 
 ---
 
@@ -93,7 +99,6 @@ jupyter notebook
 
 **What it does:**
 
-- Main purpose is to preprocess the raw census data and export clean artifacts for modeling
 - Parses raw census data and deduplicates column headers
 - Analyzes income class distribution (weighted and unweighted)
 - Diagnoses missing value (`?`) concentration across all 40 columns
@@ -126,15 +131,14 @@ processed_data/original_df_clean.csv      # Unencoded clean DataFrame for segmen
 
 - Loads artifacts from Step 1
 - Applies `RandomUnderSampler` to create a balanced 50/50 training set
-- Trains and evaluates 5 models in a Baseline-to-Challenger framework:
+- Trains and evaluates models in a Baseline-to-Challenger framework:
 
-| Model                               | Training Data  | Purpose                                          |
-| ----------------------------------- | -------------- | ------------------------------------------------ |
-| Logistic Regression (Undersampled)  | Balanced 50/50 | Baseline                                         |
-| Logistic Regression (Full Weighted) | Full 189k rows | LR comparison                                    |
-| Random Forest — RandomizedSearchCV  | Full 189k rows | Old Method (only for reference purpose)          |
-| Random Forest — Optuna Tuned        | Full 189k rows | Production Model                                 |
-| Random Forest — Undersampled        | Balanced 50/50 | Experiment if undersampling improves the results |
+| Model                              | Training Data  | Purpose                     |
+| ---------------------------------- | -------------- | --------------------------- |
+| Logistic Regression (Undersampled) | Balanced 50/50 | Baseline                    |
+| RF — Undersampled                  | Balanced 50/50 | Undersampling experiment    |
+| RF — RandomizedSearchCV            | Full 189k rows | Old Method (reference only) |
+| RF — Optuna Tuned                  | Full 189k rows | **Production Model**        |
 
 - Generates head-to-head comparison table sorted by ROC-AUC
 - Extracts feature importance from the Optuna-tuned RF
@@ -145,12 +149,13 @@ processed_data/original_df_clean.csv      # Unencoded clean DataFrame for segmen
 ```
 processed_data/production_rf_model.joblib   # Optuna-tuned RF (production)
 processed_data/top_rf_features.joblib       # Top 10 feature drivers
+processed_data/roc_curve_comparison.png     # ROC curve comparison chart
 ```
 
 #### ⚠️ Important Cell Notes
 
 **RandomizedSearchCV cell** — marked `Old Method — Do Not Run` in the notebook.
-This cell is kept for Appendix C reference only. Skip it and proceed to the Optuna cell.
+Kept for Appendix C reference only. Skip it and proceed to the Optuna cell.
 
 **Optuna study cell** — marked `Optional` in the notebook.
 Best hyperparameters have already been found and hardcoded in the cell below it:
@@ -165,9 +170,7 @@ BEST_PARAMS = {
 }
 ```
 
-**You do not need to re-run Optuna.** The hardcoded params above will be used directly
-to fit the production RF. Only run the Optuna study cell if you want to redo the
-hyperparameter search from scratch (runtime: ~15 minutes).
+**You do not need to re-run Optuna.** Only run the study cell if you want to redo the search from scratch (runtime: ~15 minutes).
 
 **Run all other cells top to bottom.**
 
@@ -180,19 +183,17 @@ hyperparameter search from scratch (runtime: ~15 minutes).
 **What it does:**
 
 - Loads the production RF model and clean DataFrame
-- Reconstructs the full feature matrix and realigns row order to the CSV layout
 - Generates RF predicted income labels for all 189,729 rows
 - Splits data into two income streams:
   - Low-income group (`rf_predicted == 0`)
   - High-income group (`rf_predicted == 1`)
 - For each group:
   - Applies the global OHE preprocessor
-  - Compresses to 3 PCA components (removes OHE distance distortion from sparse binary features)
+  - Compresses to 3 PCA components (removes distance distortion)
   - Runs population-weighted elbow + silhouette analysis (K = 2 to 6)
   - Fits final K-Means with population weights (`sample_weight=w`)
   - Profiles clusters by age, weeks worked, dividends, education, and occupation
 - Generates marketing persona summaries for each cluster
-- Saves silhouette and elbow plots to `processed_data/`
 
 **Outputs:**
 
@@ -213,20 +214,78 @@ processed_data/silhouette_production_*.png      # Silhouette quality plots
 
 **What it does:**
 
-- Loads artifacts from Step 1
-- Identifies categorical feature indices in the OHE feature matrix
-- Applies `SMOTENC` (SMOTE for mixed numeric/categorical data) to the training set
-- Trains a Random Forest on the synthetic augmented data
-- Evaluates on the real untouched test set
+- Applies `SMOTENC` to the training set and evaluates on the real test set
 - Compares results against the production RF to justify SMOTE rejection
 
-**This notebook is standalone** — it does not produce artifacts consumed by other notebooks.
-It can be run at any point after Step 1 is complete.
+**Standalone** — can be run at any point after Step 1 is complete.
 
-**Run all cells top to bottom.**
-
-> **Note:** Requires `imbalanced-learn >= 0.11`. If you see a version conflict, run:
+> **Note:** Requires `imbalanced-learn >= 0.11`. If you see a version conflict:
 > `pip install --upgrade scikit-learn imbalanced-learn`
+
+---
+
+## Results
+
+### Model Comparison
+
+| Model                              | ROC-AUC    | High-Earner F1 | Macro F1   |
+| ---------------------------------- | ---------- | -------------- | ---------- |
+| LR — Undersampled (Baseline)       | 0.9137     | 0.3648         | 0.6272     |
+| RF — Undersampled                  | 0.9416     | 0.3973         | 0.6500     |
+| RF — RandomizedSearchCV            | 0.9450     | 0.4977         | 0.7208     |
+| **RF — Optuna Tuned (Production)** | **0.9458** | **0.5320**     | **0.7430** |
+
+### ROC Curve Comparison
+
+![ROC Curve Comparison](processed_data/roc_curve_comparison.png)
+
+> The Optuna-tuned Random Forest (navy) achieves the highest AUC of 0.9458 across all decision thresholds, clearly separating from the baseline Logistic Regression.
+
+---
+
+### Top 15 Feature Importance (Gini)
+
+| Rank | Feature                           | Importance | Business Interpretation                         |
+| ---- | --------------------------------- | ---------- | ----------------------------------------------- |
+| 1    | detailed_2 (Occupation)           | 0.0789     | Job seniority is the strongest income predictor |
+| 2    | weeks (Weeks worked/yr)           | 0.0759     | Employment stability drives earning power       |
+| 3    | age                               | 0.0727     | Life stage correlates with peak earnings        |
+| 4    | dividends                         | 0.0568     | Existing wealth signals high-earner status      |
+| 5    | num (Persons for employer)        | 0.0457     | Employer scale reflects professional context    |
+| 6    | detailed (Industry recode)        | 0.0386     | Industry sector influences income level         |
+| 7    | major_Not in universe or children | 0.0270     | Outside workforce signals low-income            |
+| 8    | capital (Capital gains)           | 0.0269     | Capital activity signals existing wealth        |
+| 9    | sex_Female                        | 0.0256     | Gender income gap captured by model             |
+| 10   | major_2_Not in universe           | 0.0253     | Occupation absence signals low engagement       |
+| 11   | sex_Male                          | 0.0236     | Gender income gap captured by model             |
+| 12   | detailed_4_Householder            | 0.0233     | Household role correlates with income           |
+| 13   | tax_Nonfiler                      | 0.0225     | Non-filers skew heavily low-income              |
+| 14   | class_Not in universe             | 0.0220     | Outside formal employment                       |
+| 15   | marital_Never married             | 0.0194     | Earlier career stage, lower earnings            |
+
+> The top 4 features (occupation, weeks worked, age, dividends) account for ~28% of total predictive power and directly informed the K-Means feature selection strategy.
+
+---
+
+### Segmentation — Elbow & Silhouette Analysis
+
+**Low-Income Group:**
+
+![Elbow Analysis — Low Income](processed_data/weighted_elbow_low_income_group.png)
+
+**High-Income Group:**
+
+![Elbow Analysis — High Income](processed_data/weighted_elbow_high_income_group.png)
+
+---
+
+### Marketing Persona Summary
+
+| Persona                           | Group & Share | Profile                                                               | Recommendation                                                               |
+| --------------------------------- | ------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| The Mass-Market Foundation Core   | ≤$50k (100%)  | Age 32.6, 19.8 weeks/yr, entry-level workforce and dependent children | Fee-free checking, retail loyalty cards, credit-building products            |
+| The Salaried Corporate Mainstream | >$50k (98.5%) | Age 45.5, 49.5 weeks/yr, salary-driven, low dividend income           | High-limit credit cards, home mortgages, auto financing, retirement planning |
+| The High-Asset Premium Investors  | >$50k (1.5%)  | Avg $5,110 annual dividends, disproportionate capital assets          | Private wealth management, estate planning, elite credit products            |
 
 ---
 
@@ -238,35 +297,32 @@ It can be run at any point after Step 1 is complete.
 - Robust to outliers in capital/dividend features without manual scaling
 - Produces calibrated probabilities for threshold tuning
 - Feature importance provides a direct bridge to the segmentation model
-- XGBoost and LightGBM were not selected as they are gradient boosting methods that tend to overfit on high-dimensional sparse OHE feature spaces, particularly when the minority class (6.21%) is severely underrepresented
-- SVMs were ruled out due to O(n²) complexity on 189k rows
-- Neural networks were ruled out due to the need for extensive tuning and risk of overfitting on a tabular dataset with mixed feature types
+- **SVMs** ruled out due high computation which is impractical on 189k rows
+- **Neural Networks** ruled out as this model has overfitting risk on sparse OHE tabular data, poor explainability
+- **XGBoost/LightGBM** ruled out as they tend to overfit under severe class imbalance, requiring complex regularization
 
 ### Why Optuna over RandomizedSearchCV?
 
-- Bayesian TPE sampler learns from prior trials and focuses search on promising hyperparameter regions
+- Bayesian TPE sampler learns from prior trials and focuses on promising hyperparameter regions
 - Finds better configurations with fewer evaluations than random search
-- Best params are hardcoded so developers do not need to re-run the search
+- Best params are hardcoded — developers do not need to re-run the search
 
 ### Why PCA before K-Means?
 
-- One-hot encoded features create high-dimensional sparse binary matrices
-- Euclidean distance in sparse OHE space is dominated by binary coincidences, not true behavioral similarity
-- The dataset starts with 40 raw features, but after OneHotEncoder runs on categorical columns, each unique category value becomes its own binary column (e.g. education alone expands to ~16 columns, detailed_2 occupation to 50+ columns). This expands the feature space to 150+ dimensions
-- PCA compresses these 150+ post-OHE dimensions back into 3 continuous principal components, restoring meaningful distance geometry for K-Means
+- 40 raw features expand to 150+ dimensions after OneHotEncoder
+- Euclidean distance becomes unreliable in high-dimensional sparse OHE spaces
+- PCA compresses 150+ dimensions into 3 continuous principal components, restoring meaningful distance geometry for K-Means
 
 ### Why population weights in K-Means?
 
-- Census data uses stratified sampling where each row represents a different slice of the U.S. population
-- Passing `sample_weight=w` to `fit_predict` ensures cluster centroids reflect true population density, not raw row counts
+- Census data uses stratified sampling — each row represents a different slice of the U.S. population
+- Passing `sample_weight=w` ensures cluster centroids reflect true population density, not raw row counts
 
 ### Why SMOTE was rejected?
 
-- `SMOTENC` generates synthetic minority samples via linear interpolation between real data points
-- For binary categorical fields (e.g. marital status, sex), interpolation produces fractional values like `0.6 = "married"` which are mathematically impossible
-- This degrades Random Forest split optimization on categorical columns
-- The production RF with `class_weight='balanced_subsample'` handles imbalance cleanly without corrupting the data distribution
-- Realistically, there is no improvement gained after performing SMOTE, so the simpler RF with class weights is preferred over more complex models
+- `SMOTENC` generates synthetic minority samples via linear interpolation
+- For binary OHE categorical fields, interpolation produces fractional values (e.g. `0.6 = "married"`) that are mathematically impossible
+- Empirically confirmed, SMOTE produced no improvement over the production RF with `class_weight='balanced_subsample'`
 
 ---
 
@@ -274,7 +330,7 @@ It can be run at any point after Step 1 is complete.
 
 Raw accuracy is **not used** as a primary metric because the dataset has severe class imbalance (6.21% high earners). Primary metrics are:
 
-- **ROC-AUC** - Global class separation capacity, immune to class imbalance
+- **ROC-AUC** — Global class separation capacity, immune to class imbalance
 - **F1-Score (High-Earner class)** — Harmonic mean of precision and recall for the minority class
 - **Macro F1** — Unweighted average F1 across both classes
 
@@ -282,7 +338,7 @@ Raw accuracy is **not used** as a primary metric because the dataset has severe 
 
 ## Production Model Performance
 
-The Optuna-tuned Random Forest (Challenger B) is the recommended production model:
+The Optuna-tuned Random Forest is the recommended production model:
 
 | Metric                | Score  |
 | --------------------- | ------ |
@@ -295,8 +351,6 @@ The Optuna-tuned Random Forest (Challenger B) is the recommended production mode
 ---
 
 ## Data Requirements
-
-Place the following files in the project root directory before running:
 
 | File                    | Description                                          |
 | ----------------------- | ---------------------------------------------------- |
@@ -311,11 +365,7 @@ Place the following files in the project root directory before running:
 - The `processed_data/` directory is created automatically by `data_analysis.ipynb`
 - All random seeds are set to `42` for full reproducibility
 - The Optuna study cell in `ml_models_v2.ipynb` is optional — best params are already hardcoded
-- The RandomizedSearchCV cell in `ml_models_v2.ipynb` is marked **Do Not Run** — it is kept for the Appendix section for reference only
-
-## References
-
-Here's the references section to add at the end of the README:
+- The RandomizedSearchCV cell in `ml_models_v2.ipynb` is marked **Do Not Run** — kept for Appendix C reference only
 
 ---
 
@@ -323,8 +373,8 @@ Here's the references section to add at the end of the README:
 
 **Libraries & Frameworks**
 
-- Pedregosa, F. et al. (2011). _Scikit-learn: Machine Learning in Python._ Journal of Machine Learning Research, 12, 2825–2830. https://scikit-learn.org
-- Lemaître, G., Nogueira, F., & Aridas, C. K. (2017). _Imbalanced-learn: A Python Toolbox to Tackle the Curse of Imbalanced Datasets._ Journal of Machine Learning Research, 18(17), 1–5. https://imbalanced-learn.org
+- Pedregosa, F. et al. (2011). _Scikit-learn: Machine Learning in Python._ JMLR, 12, 2825–2830. https://scikit-learn.org
+- Lemaître, G. et al. (2017). _Imbalanced-learn._ JMLR, 18(17), 1–5. https://imbalanced-learn.org
 - Akiba, T. et al. (2019). _Optuna: A Next-generation Hyperparameter Optimization Framework._ ACM SIGKDD. https://optuna.org
 
 **Random Forest**
@@ -333,26 +383,26 @@ Here's the references section to add at the end of the README:
 
 **K-Means++**
 
-- Arthur, D., & Vassilvitskii, S. (2007). _k-means++: The Advantages of Careful Seeding._ Proceedings of the 18th Annual ACM-SIAM Symposium on Discrete Algorithms (SODA), 1027–1035.
+- Arthur, D., & Vassilvitskii, S. (2007). _k-means++: The Advantages of Careful Seeding._ SODA, 1027–1035.
 
-**Principal Component Analysis (PCA)**
+**Principal Component Analysis**
 
 - Jolliffe, I. T. (2002). _Principal Component Analysis_ (2nd ed.). Springer. https://doi.org/10.1007/b98835
 
 **Evaluation Metrics**
 
-- Fawcett, T. (2006). _An Introduction to ROC Analysis._ Pattern Recognition Letters, 27(8), 861–874. https://doi.org/10.1016/j.patrec.2005.10.010
-- Wikipedia. (2024). _F-score._ Wikimedia Foundation. https://en.wikipedia.org/wiki/F-score
+- Fawcett, T. (2006). _An Introduction to ROC Analysis._ Pattern Recognition Letters, 27(8), 861–874.
+- Wikipedia. (2024). _F-score._ https://en.wikipedia.org/wiki/F-score
 
 **Class Imbalance**
 
-- He, H., & Garcia, E. A. (2009). _Learning from Imbalanced Data._ IEEE Transactions on Knowledge and Data Engineering, 21(9), 1263–1284. https://doi.org/10.1109/TKDE.2008.239
-- Chawla, N. V. et al. (2002). _SMOTE: Synthetic Minority Over-sampling Technique._ Journal of Artificial Intelligence Research, 16, 321–357.
+- He, H., & Garcia, E. A. (2009). _Learning from Imbalanced Data._ IEEE TKDE, 21(9), 1263–1284.
+- Chawla, N. V. et al. (2002). _SMOTE._ JAIR, 16, 321–357.
 
-**Dataset (Provided by JPMC)**
+**Dataset**
 
-- U.S. Census Bureau. (1994–1995). _Current Population Survey._ Retrieved from the UCI Machine Learning Repository. https://archive.ics.uci.edu/dataset/117/census+income+kdd
+- U.S. Census Bureau. (1994–1995). _Current Population Survey._ UCI ML Repository. https://archive.ics.uci.edu/dataset/117/census+income+kdd
 
 **Data Preprocessing & Feature Engineering**
 
-- Hastie, T., Tibshirani, R., & Friedman, J. (2009). _The Elements of Statistical Learning_ (2nd ed.). Springer. https://doi.org/10.1007/978-0-387-84858-7
+- Hastie, T., Tibshirani, R., & Friedman, J. (2009). _The Elements of Statistical Learning_ (2nd ed.). Springer.

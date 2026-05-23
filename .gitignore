@@ -1,4 +1,5 @@
-processed_data/
+processed_data/*.joblib
+processed_data/*.csv
 census-bureau.data
 census-bureau.columns
 __pycache__/
